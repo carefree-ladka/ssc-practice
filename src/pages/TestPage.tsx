@@ -1,0 +1,282 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { loadAll } from '../data'
+import { clearProgress, loadProgress, saveAttempt, saveProgress } from '../storage'
+import { recordAttempt } from '../store'
+import QuestionTools from '../components/QuestionTools'
+import QImage from '../components/QImage'
+import { enterFullscreen, exitFullscreen, isFullscreen } from '../fullscreen'
+import { AlertTriangle, ArrowLeft, ArrowRight, Bookmark, Eraser, LayoutGrid, Maximize, Send } from 'lucide-react'
+import { fmtScore, fmtTime, markingFor, summarize } from '../scoring'
+import type { Attempt, InProgress, Question, Response } from '../types'
+
+const blank = (): Response => ({ sel: null, mark: false, visited: false, time: 0 })
+
+export default function TestPage() {
+  const nav = useNavigate()
+  const [qs, setQs] = useState<Record<string, Question> | null>(null)
+  const [st, setSt] = useState<InProgress | null>(() => loadProgress())
+  const [confirm, setConfirm] = useState<null | 'submit' | 'section'>(null)
+  const [palette, setPalette] = useState(false)
+  const [away, setAway] = useState<null | 'hidden' | 'fullscreen'>(null)
+  const [fs, setFs] = useState(isFullscreen())
+  const stRef = useRef(st)
+  const finishing = useRef(false)
+  stRef.current = st
+
+  useEffect(() => {
+    if (!st) { nav('/'); return }
+    loadAll().then((all) => {
+      const map: Record<string, Question> = {}
+      for (const k of Object.keys(all) as (keyof typeof all)[]) for (const q of all[k]) map[q.id] = q
+      setQs(map)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const finish = useCallback((s: InProgress) => {
+    if (!qs) return
+    finishing.current = true
+    const sum = summarize(s.config, qs, s.responses)
+    const a: Attempt = {
+      id: s.config.id, config: s.config, responses: s.responses, finishedAt: Date.now(),
+      durationSec: Math.round((Date.now() - s.startedAt) / 1000), score: sum.score, maxScore: sum.maxScore,
+      correct: sum.correct, wrong: sum.wrong, skipped: sum.skipped, warnings: s.warnings ?? 0,
+    }
+    saveAttempt(a)
+    recordAttempt(a, qs)
+    clearProgress()
+    void exitFullscreen()
+    nav(`/result/${a.id}`, { replace: true })
+  }, [qs, nav])
+
+  // advance to the next section (sequential) or finish
+  const endSection = useCallback((s: InProgress): InProgress | null => {
+    const next = s.secIdx + 1
+    const done = [...s.submittedSections, s.secIdx]
+    if (!s.config.sequential || next >= s.config.sections.length) { finish({ ...s, submittedSections: done }); return null }
+    return { ...s, submittedSections: done, secIdx: next, qIdx: 0 }
+  }, [finish])
+
+  // timer: one tick per second
+  useEffect(() => {
+    if (!qs) return
+    const iv = setInterval(() => {
+      const s = stRef.current
+      if (!s) return
+      const sec = s.config.sections[s.secIdx]
+      const ti = s.config.sequential ? s.secIdx : 0
+      const left = s.secLeft[ti] - 1
+      const qid = sec.ids[s.qIdx]
+      const r = { ...(s.responses[qid] ?? blank()), time: (s.responses[qid]?.time ?? 0) + 1, visited: true }
+      let ns: InProgress = { ...s, responses: { ...s.responses, [qid]: r }, secLeft: s.secLeft.map((v, i) => (i === ti ? Math.max(0, left) : v)), updatedAt: Date.now() }
+      if (left <= 0) {
+        const n = s.config.sequential ? endSection(ns) : (finish(ns), null)
+        if (!n) return
+        ns = n
+      }
+      setSt(ns)
+    }, 1000)
+    return () => clearInterval(iv)
+  }, [qs, endSection, finish])
+
+  useEffect(() => {
+    const t = setInterval(() => { if (stRef.current) saveProgress(stRef.current) }, 4000)
+    const onHide = () => { if (stRef.current) saveProgress(stRef.current) }
+    window.addEventListener('beforeunload', onHide)
+    return () => { clearInterval(t); window.removeEventListener('beforeunload', onHide) }
+  }, [])
+
+  const update = useCallback((fn: (s: InProgress) => InProgress) => setSt((s) => (s ? fn(s) : s)), [])
+
+  const sec = st?.config.sections[st.secIdx]
+  const qid = sec?.ids[st!.qIdx]
+  const q = qid && qs ? qs[qid] : undefined
+
+  const setResp = useCallback((id: string, patch: Partial<Response>) => update((s) => ({ ...s, responses: { ...s.responses, [id]: { ...(s.responses[id] ?? blank()), ...patch } } })), [update])
+  const go = useCallback((idx: number) => update((s) => {
+    const n = s.config.sections[s.secIdx].ids.length
+    const i = Math.min(n - 1, Math.max(0, idx))
+    const id = s.config.sections[s.secIdx].ids[i]
+    return { ...s, qIdx: i, responses: { ...s.responses, [id]: { ...(s.responses[id] ?? blank()), visited: true } } }
+  }), [update])
+
+  // proctoring: leaving the tab, minimising the window or leaving full screen shows a warning
+  useEffect(() => {
+    const flag = (kind: 'hidden' | 'fullscreen') => {
+      if (finishing.current) return
+      setAway((cur) => cur ?? kind)
+      setSt((s) => (s ? { ...s, warnings: (s.warnings ?? 0) + 1 } : s))
+    }
+    const onVis = () => { if (document.visibilityState === 'hidden') flag('hidden') }
+    const onBlur = () => { if (document.visibilityState === 'visible' && !document.hasFocus()) flag('hidden') }
+    const onFs = () => { const f = isFullscreen(); setFs(f); if (!f && stRef.current) flag('fullscreen') }
+    document.addEventListener('visibilitychange', onVis)
+    window.addEventListener('blur', onBlur)
+    document.addEventListener('fullscreenchange', onFs)
+    return () => { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('blur', onBlur); document.removeEventListener('fullscreenchange', onFs) }
+  }, [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const s = stRef.current
+      if (!s || confirm || away) return
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'TEXTAREA' || tag === 'INPUT' || document.querySelector('.modal-bg')) return
+      const id = s.config.sections[s.secIdx].ids[s.qIdx]
+      if (['1', '2', '3', '4'].includes(e.key)) setResp(id, { sel: Number(e.key) - 1 })
+      else if (e.key === 'ArrowRight') go(s.qIdx + 1)
+      else if (e.key === 'ArrowLeft') go(s.qIdx - 1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [confirm, away, go, setResp])
+
+  const counts = useMemo(() => {
+    if (!st) return null
+    const ids = st.config.sections[st.secIdx].ids
+    let answered = 0, marked = 0, notAns = 0, notVis = 0, ansMarked = 0
+    for (const id of ids) {
+      const r = st.responses[id]
+      if (!r || !r.visited) notVis++
+      else if (r.sel !== null && r.mark) ansMarked++
+      else if (r.mark) marked++
+      else if (r.sel !== null) answered++
+      else notAns++
+    }
+    return { answered, marked, notAns, notVis, ansMarked }
+  }, [st])
+
+  if (!st) return null
+  if (!qs || !sec || !q) return <div className="center-note">Loading questions…</div>
+  const cfg = st.config
+  const ti = cfg.sequential ? st.secIdx : 0
+  const left = st.secLeft[ti]
+  const r = st.responses[q.id] ?? blank()
+  const mk = markingFor(cfg, q.sub!)
+  const last = st.qIdx === sec.ids.length - 1
+  const lastSection = st.secIdx === cfg.sections.length - 1
+
+  const saveNext = () => { go(st.qIdx + 1) }
+  const markNext = () => { setResp(q.id, { mark: true }); go(st.qIdx + 1) }
+
+  return (
+    <div className="test">
+      <header className="test-head">
+        <div className="test-title">{cfg.title}</div>
+        <div className={`timer ${left < 300 ? 'low' : ''}`} aria-label="Time left">
+          <span className="lbl">{cfg.sequential ? 'Section time left' : 'Time left'}</span>
+          <span className="time">{fmtTime(left)}</span>
+        </div>
+        {!fs && <button className="btn ghost fs-btn" onClick={() => enterFullscreen()} title="Enter full screen"><Maximize size={16} /><span className="full">Full screen</span></button>}
+        <button className="btn danger" onClick={() => setConfirm(cfg.sequential && !lastSection ? 'section' : 'submit')}>
+          <Send size={16} />{cfg.sequential && !lastSection ? 'Submit section' : 'Submit test'}
+        </button>
+        <button className="btn ghost palette-toggle" onClick={() => setPalette((p) => !p)}><LayoutGrid size={16} />{st.qIdx + 1}/{sec.ids.length}</button>
+      </header>
+
+      <div className="sections">
+        {cfg.sections.map((s, i) => {
+          const locked = cfg.sequential ? i !== st.secIdx : false
+          const active = i === st.secIdx
+          return (
+            <button key={i} disabled={locked && !active} className={`sec-tab ${active ? 'active' : ''} ${st.submittedSections.includes(i) ? 'done' : ''}`}
+              onClick={() => !cfg.sequential && update((x) => ({ ...x, secIdx: i, qIdx: 0 }))}>
+              {s.name}
+              {cfg.sequential && <small> · {s.minutes} min</small>}
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="test-body">
+        <main className="qpane">
+          <div className="qmeta">
+            <b>Question {st.qIdx + 1}</b> <span className="muted">of {sec.ids.length}</span>
+            <span className="chip plus">+{fmtScore(mk.correct)}</span>
+            <span className="chip minus">−{fmtScore(mk.wrong)}</span>
+            <QuestionTools key={q.id} q={q} />
+            <span className="muted qtime">{fmtTime(r.time)}</span>
+          </div>
+          <div className="qbody" key={q.id}>
+            {q.img ? <QImage q={q} /> : <p className="qtext">{q.q}</p>}
+            <div className="opts">
+              {q.o.map((o, i) => (
+                <label key={i} className={`opt ${r.sel === i ? 'sel' : ''}`}>
+                  <input type="radio" name={q.id} checked={r.sel === i} onChange={() => setResp(q.id, { sel: i })} />
+                  <span className="num">{i + 1}</span>
+                  <span className="otext">{o}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="actions">
+            <button className="btn" onClick={() => go(st.qIdx - 1)} disabled={st.qIdx === 0}><ArrowLeft size={16} /><span className="full">Previous</span><span className="short">Prev</span></button>
+            <button className="btn warn" onClick={markNext}><Bookmark size={16} /><span className="full">Mark for review &amp; next</span><span className="short">Mark</span></button>
+            <button className="btn ghost" onClick={() => setResp(q.id, { sel: null })} disabled={r.sel === null}><Eraser size={16} /><span className="full">Clear response</span><span className="short">Clear</span></button>
+            <button className="btn primary" onClick={saveNext} disabled={last}><span className="full">Save &amp; next</span><span className="short">Next</span><ArrowRight size={16} /></button>
+          </div>
+          <div className="hint muted desktop-only">Keys: 1–4 choose an option · ← → move between questions</div>
+        </main>
+
+        {palette && <div className="sheet-bg" onClick={() => setPalette(false)} />}
+        <aside className={`palette ${palette ? 'open' : ''}`}>
+          <div className="sheet-head"><b>Question palette</b><button className="link" onClick={() => setPalette(false)}>Close</button></div>
+          <div className="legend">
+            <div><i className="pq ans" /> Answered <b>{counts!.answered}</b></div>
+            <div><i className="pq na" /> Not answered <b>{counts!.notAns}</b></div>
+            <div><i className="pq nv" /> Not visited <b>{counts!.notVis}</b></div>
+            <div><i className="pq mk" /> Marked <b>{counts!.marked}</b></div>
+            <div><i className="pq am" /> Answered + marked <b>{counts!.ansMarked}</b></div>
+          </div>
+          <div className="pgrid">
+            {sec.ids.map((id, i) => {
+              const x = st.responses[id]
+              const cls = !x || !x.visited ? 'nv' : x.sel !== null && x.mark ? 'am' : x.mark ? 'mk' : x.sel !== null ? 'ans' : 'na'
+              return <button key={id} className={`pq ${cls} ${i === st.qIdx ? 'cur' : ''}`} onClick={() => { go(i); setPalette(false) }}>{i + 1}</button>
+            })}
+          </div>
+        </aside>
+      </div>
+
+      {away && (
+        <div className="modal-bg warn-bg">
+          <div className="modal warn-modal" role="alertdialog" aria-labelledby="away-title">
+            <div className="warn-icon"><AlertTriangle size={28} /></div>
+            <h3 id="away-title">{away === 'fullscreen' ? 'You left full screen' : 'You left the test screen'}</h3>
+            <p className="muted">In the real exam, leaving the test window can lead to your paper being cancelled. Stay on this screen until you submit.</p>
+            <p className="small">Warnings in this test: <b>{st.warnings ?? 1}</b>. The timer kept running.</p>
+            <div className="row-end">
+              <button className="btn primary" autoFocus onClick={() => { setAway(null); void enterFullscreen() }}><Maximize size={16} />I understand, continue</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirm && (
+        <div className="modal-bg" onClick={() => setConfirm(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>{confirm === 'section' ? 'Submit this section?' : 'Submit the test?'}</h3>
+            {confirm === 'section' && <p className="muted">You cannot come back to this section after submitting.</p>}
+            <table className="mini">
+              <tbody>
+                <tr><td>Answered</td><td>{counts!.answered + counts!.ansMarked}</td></tr>
+                <tr><td>Not answered</td><td>{counts!.notAns + counts!.notVis}</td></tr>
+                <tr><td>Marked for review</td><td>{counts!.marked + counts!.ansMarked}</td></tr>
+              </tbody>
+            </table>
+            <div className="row-end">
+              <button className="btn ghost" onClick={() => setConfirm(null)}>Keep going</button>
+              <button className="btn danger" onClick={() => {
+                setConfirm(null)
+                if (confirm === 'section') { const n = endSection(st); if (n) setSt(n) }
+                else if (cfg.sequential) { finish({ ...st, submittedSections: [...st.submittedSections, st.secIdx] }) }
+                else finish(st)
+              }}>Yes, submit</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
