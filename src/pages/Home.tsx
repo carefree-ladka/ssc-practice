@@ -4,14 +4,15 @@ import { loadMeta } from '../data'
 import { SUBJECT_SHORT } from '../schemes'
 import SubjectIcon from '../components/SubjectIcon'
 import { ArrowRight, BookCheck, CalendarRange, ClipboardList, Flame, Library, Target, Timer, Trophy, ListChecks, LineChart, Filter } from 'lucide-react'
-import { clearProgress, loadAttempts, loadProgress } from '../storage'
+import { clearProgress, loadAttempts, loadLastPractice, loadProgress } from '../storage'
 import { answeredPerDay, dayKey, dueIds, getSettings, streakOf } from '../store'
-import type { Meta } from '../types'
+import type { Meta, SubjectKey } from '../types'
 
 export default function Home() {
   const [meta, setMeta] = useState<Meta | null>(null)
   const [prog, setProg] = useState(loadProgress())
   const att = loadAttempts()
+  const lastPractice = loadLastPractice()
   useEffect(() => { loadMeta().then(setMeta) }, [])
   const perDay = answeredPerDay(att)
   const todayN = perDay.get(dayKey(Date.now())) ?? 0
@@ -39,6 +40,24 @@ export default function Home() {
             <button className="btn ghost" onClick={() => { clearProgress(); setProg(null) }}>Discard</button>
           </div>
         </div>
+      )}
+
+      {!prog && lastPractice && (
+        <Link
+          className="card resume resume-link"
+          to={`/practice?s=${lastPractice.subject}${lastPractice.topics.length ? `&t=${lastPractice.topics.join(',')}` : ''}`}
+        >
+          <div>
+            <b>Continue practising</b>
+            <div className="muted small">
+              {lastPractice.topicNames.length > 0
+                ? `${lastPractice.topicNames.slice(0, 3).join(', ')}${lastPractice.topicNames.length > 3 ? ` +${lastPractice.topicNames.length - 3} more` : ''}`
+                : 'All topics'
+              } · {SUBJECT_SHORT[lastPractice.subject as SubjectKey]}
+            </div>
+          </div>
+          <span className="btn primary">Go <ArrowRight size={15} /></span>
+        </Link>
       )}
 
       <div className="stats">

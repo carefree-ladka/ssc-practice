@@ -4,7 +4,7 @@ import { loadMeta, loadSubject } from '../data'
 import { MARKING, SUBJECT_SHORT } from '../schemes'
 import SubjectIcon from '../components/SubjectIcon'
 import { Play, RotateCcw, Shuffle, Eye, CheckCircle2, CircleDot } from 'lucide-react'
-import { deleteAttempts, loadAttempts, loadProgress, seenIds } from '../storage'
+import { deleteAttempts, loadAttempts, loadLastPractice, loadProgress, saveLastPractice, seenIds } from '../storage'
 import { startTest } from '../startTest'
 import { buildPractice, buildSet, makeSets, poolFor, setKeyOf } from '../testbuilder'
 import type { Meta, Question, SubjectKey } from '../types'
@@ -15,9 +15,23 @@ export default function Practice() {
   const nav = useNavigate()
   const [sp] = useSearchParams()
   const [meta, setMeta] = useState<Meta | null>(null)
-  const [subject, setSubject] = useState<SubjectKey>((sp.get('s') as SubjectKey) || 'maths')
+  const [subject, setSubject] = useState<SubjectKey>(() => {
+    const fromUrl = sp.get('s') as SubjectKey | null
+    if (fromUrl) return fromUrl
+    return (loadLastPractice()?.subject as SubjectKey) || 'maths'
+  })
   const [qs, setQs] = useState<Question[]>([])
-  const [topics, setTopics] = useState<number[]>([])
+  const [topics, setTopics] = useState<number[]>(() => {
+    const fromUrlSubject = sp.get('s') as SubjectKey | null
+    const last = loadLastPractice()
+    // If navigated from Home subject card (?s=xxx with no ?t=), clear topics
+    if (fromUrlSubject && !sp.get('t')) return []
+    // If URL has both s and t, use URL topics
+    if (fromUrlSubject && sp.get('t')) return sp.get('t')!.split(',').map(Number).filter((n) => !Number.isNaN(n))
+    // Otherwise restore last saved selection
+    if (last) return last.topics
+    return []
+  })
   const [yearFrom, setYearFrom] = useState(2017)
   const [yearTo, setYearTo] = useState(2026)
   const [tiers, setTiers] = useState<(1 | 2)[]>([1, 2])
@@ -35,11 +49,18 @@ export default function Practice() {
 
   useEffect(() => { loadMeta().then(setMeta) }, [])
   useEffect(() => {
-    const t = sp.get('t')
-    setTopics(t && sp.get('s') === subject ? t.split(',').map(Number).filter((n) => !Number.isNaN(n)) : [])
     loadSubject(subject).then(setQs)
   }, [subject, sp])
   useEffect(() => { if (!minTouched) setMinutes(count) }, [count, minTouched])
+
+  // Save selection to localStorage whenever subject/topics change
+  useEffect(() => {
+    if (!meta) return
+    const sm = meta.subjects.find((s) => s.key === subject)
+    if (!sm) return
+    const topicNames = topics.map((i) => sm.topics[i]?.name).filter(Boolean) as string[]
+    saveLastPractice({ subject, topics, topicNames, savedAt: Date.now() })
+  }, [subject, topics, meta])
 
   const sm = meta?.subjects.find((s) => s.key === subject)
   const pool = useMemo(() => poolFor(qs, { topics, yearFrom, yearTo, tiers, includeMemory: mem, minRepeat: rep, verifiedOnly: ver }), [qs, topics, yearFrom, yearTo, tiers, mem, rep, ver])
@@ -99,7 +120,7 @@ export default function Practice() {
 
       <div className="tabs">
         {SUBJECTS.map((s) => (
-          <button key={s} className={`tab ${s === subject ? 'on' : ''}`} onClick={() => setSubject(s)}>
+          <button key={s} className={`tab ${s === subject ? 'on' : ''}`} onClick={() => { setSubject(s); setTopics([]) }}>
             <SubjectIcon s={s} tile />{SUBJECT_SHORT[s]}
             <small>{meta.subjects.find((x) => x.key === s)?.count.toLocaleString()}</small>
           </button>
@@ -179,7 +200,7 @@ export default function Practice() {
             <span className="muted small"><b>{doneSets} of {sets.length}</b> sets done · {done} of {pool.length} questions answered ({Math.round((done / pool.length) * 100)}%)</span>
           </div>
           <div className="progress"><div style={{ width: `${(done / pool.length) * 100}%` }} /></div>
-          <p className="muted small">The questions are split into {sets.length} fixed sets for the topics and filters above. Do them in order. A set is marked done when you submit it; you can start it again and your best score is kept. Results are saved in this browser (localStorage), so they stay after you close the tab. Changing the topics, years or set size makes new sets.</p>
+          <p className="muted small">The questions are split into {sets.length} fixed sets for the topics and filters above. Do them in order. A set is marked done when you submit it; you can start it again and your best score is kept. Results are saved in this browser, so they stay after you close the tab. Changing the topics, years or set size makes new sets.</p>
           {doneSets > 0 && <button className="link" onClick={resetSets}>Reset progress for these sets</button>}
           <div className="sets">
             {sets.map((s, i) => {

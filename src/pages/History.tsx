@@ -27,13 +27,13 @@ export default function History() {
             <input type="file" accept="application/json" hidden onChange={async (e) => {
               const f = e.target.files?.[0]
               if (!f) return
-              try { const n = importAttempts(await f.text()); setList(loadAttempts()); window.alert(`Imported ${n} new attempt(s).`) } catch { window.alert('That file is not a valid backup.') }
+              try { const n = await importAttempts(await f.text()); setList(loadAttempts()); window.alert(`Imported ${n} new attempt(s).`) } catch { window.alert('That file is not a valid backup.') }
               e.target.value = ''
             }} />
           </label>
         </div>
       </div>
-      <p className="muted small">Your attempts are stored in this browser only. Export a backup before clearing browser data or switching device.</p>
+      <p className="muted small">Your attempts are stored in this browser only (IndexedDB). Export a backup before clearing browser data or switching device.</p>
       {list.length === 0 && <p className="muted">No tests yet. <Link to="/practice">Start a practice test</Link> or <Link to="/mocks">take a mock</Link>.</p>}
       {list.length > 1 && (
         <div className="card">

@@ -1,56 +1,127 @@
+/**
+ * storage.ts
+ *
+ * All persistent data lives in IndexedDB via Dexie (db.ts).
+ * This module keeps an in-memory cache so every existing synchronous
+ * read (loadAttempts, loadProgress, etc.) keeps working without change.
+ * Writes are fire-and-forget async against Dexie.
+ *
+ * Call `initStorage()` once at app start (main.tsx) and await it before
+ * rendering — that hydrates the cache from IndexedDB.
+ */
+
+import { db, kvDel, kvSet, seedCache } from './db'
 import type { Attempt, InProgress } from './types'
 import { importExtras } from './store'
 
-const K_ATT = 'sscp.attempts.v1'
-const K_PROG = 'sscp.progress.v1'
+// ── Types ────────────────────────────────────────────────────────────────────
+
+export interface LastPractice {
+  subject: string
+  topics: number[]
+  topicNames: string[]
+  savedAt: number
+}
+
+// ── In-memory cache ──────────────────────────────────────────────────────────
+
+let _attempts: Attempt[] = []
+let _progress: InProgress | null = null
+let _lastPractice: LastPractice | null = null
+let _ready = false
+
+export async function initStorage(): Promise<void> {
+  if (_ready) return
+  const seed = await seedCache()
+  _attempts = seed.attempts
+  _progress = seed.progress
+  _lastPractice = seed.lastPractice
+  _ready = true
+}
+
+// ── Attempts ─────────────────────────────────────────────────────────────────
 
 export function loadAttempts(): Attempt[] {
-  try { return JSON.parse(localStorage.getItem(K_ATT) || '[]') } catch { return [] }
+  return _attempts
 }
-export function saveAttempt(a: Attempt) {
-  let all = loadAttempts().filter((x) => x.id !== a.id)
-  all.unshift(a)
-  all = all.slice(0, 1000)
-  // if the browser quota is hit, drop the oldest attempts until it fits
-  for (let n = all.length; n > 0; n = Math.floor(n * 0.8)) {
-    try { localStorage.setItem(K_ATT, JSON.stringify(all.slice(0, n))); return } catch { /* try fewer */ }
-  }
+
+export function saveAttempt(a: Attempt): void {
+  _attempts = [a, ..._attempts.filter((x) => x.id !== a.id)].slice(0, 1000)
+  void db.attempts.put(a)
 }
-export function deleteAttempts(pred: (a: Attempt) => boolean) {
-  localStorage.setItem(K_ATT, JSON.stringify(loadAttempts().filter((a) => !pred(a))))
+
+export function deleteAttempt(id: string): void {
+  _attempts = _attempts.filter((x) => x.id !== id)
+  void db.attempts.delete(id)
 }
+
+export function deleteAttempts(pred: (a: Attempt) => boolean): void {
+  const toDelete = _attempts.filter(pred).map((a) => a.id)
+  _attempts = _attempts.filter((a) => !pred(a))
+  void db.attempts.bulkDelete(toDelete)
+}
+
+export function getAttempt(id: string): Attempt | undefined {
+  return _attempts.find((a) => a.id === id)
+}
+
 export function exportAttempts(): string {
-  return JSON.stringify({ app: 'ssc-practice', version: 1, attempts: loadAttempts() })
+  return JSON.stringify({ app: 'ssc-practice', version: 1, attempts: _attempts })
 }
-export function importAttempts(text: string): number {
+
+export async function importAttempts(text: string): Promise<number> {
   const d = JSON.parse(text)
   importExtras(Array.isArray(d) ? {} : d)
   const incoming: Attempt[] = Array.isArray(d) ? d : d.attempts
   if (!Array.isArray(incoming)) throw new Error('Not a backup file')
-  const have = new Map(loadAttempts().map((a) => [a.id, a]))
+
+  const have = new Map(_attempts.map((a) => [a.id, a]))
   let added = 0
-  for (const a of incoming) if (a?.id && a.config && a.responses && !have.has(a.id)) { have.set(a.id, a); added++ }
-  const all = [...have.values()].sort((x, y) => y.finishedAt - x.finishedAt).slice(0, 1000)
-  localStorage.setItem(K_ATT, JSON.stringify(all))
+  for (const a of incoming) {
+    if (a?.id && a.config && a.responses && !have.has(a.id)) {
+      have.set(a.id, a)
+      added++
+    }
+  }
+  _attempts = [...have.values()].sort((x, y) => y.finishedAt - x.finishedAt).slice(0, 1000)
+  await db.attempts.bulkPut(_attempts)
   return added
 }
-export function deleteAttempt(id: string) {
-  localStorage.setItem(K_ATT, JSON.stringify(loadAttempts().filter((x) => x.id !== id)))
-}
-export function getAttempt(id: string): Attempt | undefined {
-  return loadAttempts().find((a) => a.id === id)
-}
+
+// ── In-progress test ─────────────────────────────────────────────────────────
+
 export function loadProgress(): InProgress | null {
-  try { return JSON.parse(localStorage.getItem(K_PROG) || 'null') } catch { return null }
+  return _progress
 }
-export function saveProgress(p: InProgress) {
-  localStorage.setItem(K_PROG, JSON.stringify(p))
+
+export function saveProgress(p: InProgress): void {
+  _progress = p
+  void kvSet('progress', p)
 }
-export function clearProgress() {
-  localStorage.removeItem(K_PROG)
+
+export function clearProgress(): void {
+  _progress = null
+  void kvDel('progress')
 }
+
+// ── Last practice selection ───────────────────────────────────────────────────
+
+export function loadLastPractice(): LastPractice | null {
+  return _lastPractice
+}
+
+export function saveLastPractice(p: LastPractice): void {
+  _lastPractice = p
+  void kvSet('lastpractice', p)
+}
+
+// ── Seen question IDs ─────────────────────────────────────────────────────────
+
 export function seenIds(): Set<string> {
   const s = new Set<string>()
-  for (const a of loadAttempts()) for (const sec of a.config.sections) for (const id of sec.ids) if (a.responses[id]?.sel != null) s.add(id)
+  for (const a of _attempts)
+    for (const sec of a.config.sections)
+      for (const id of sec.ids)
+        if (a.responses[id]?.sel != null) s.add(id)
   return s
 }

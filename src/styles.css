@@ -346,6 +346,16 @@ input[type="checkbox"] {
   align-items: center;
   border-left: 4px solid var(--amber);
 }
+.resume-link {
+  border-left-color: var(--accent);
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.resume-link:hover {
+  background: var(--card2);
+}
 .stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -805,6 +815,97 @@ input[type="checkbox"] {
   margin: 0 0 20px;
   white-space: pre-wrap;
   color: var(--text);
+}
+.q-keyword {
+  font-weight: 700;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 2px;
+  letter-spacing: 0.01em;
+}
+/* Instruction/boilerplate text — dimmed */
+.q-instr {
+  color: var(--muted);
+  font-size: 0.88em;
+}
+/* The actual sentence in active/passive, direct/indirect */
+.q-sentence {
+  font-weight: 600;
+  color: var(--text);
+}
+/* Quoted speech in direct/indirect */
+.q-quote {
+  font-weight: 700;
+  color: var(--amber);
+  font-style: italic;
+}
+/* Fill-in-the-blank underscores */
+.q-blank {
+  font-weight: 700;
+  color: var(--accent);
+  border-bottom: 2px solid var(--accent);
+  padding: 0 2px;
+  letter-spacing: 0.05em;
+}
+/* Error spotting sentence */
+.q-error-sentence {
+  font-weight: 500;
+}
+.q-clause {
+  color: var(--text2);
+}
+/* Para jumble */
+.q-jumble {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.q-jumble-item {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  background: var(--card2);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 0.95em;
+}
+.q-jumble-label {
+  font-weight: 700;
+  color: var(--accent);
+  min-width: 20px;
+  flex-shrink: 0;
+}
+/* Reading comprehension passage */
+.q-passage {
+  background: var(--card2);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  padding: 12px 14px;
+  font-size: 0.93em;
+  color: var(--text2);
+  margin-bottom: 14px;
+  line-height: 1.7;
+  max-height: 220px;
+  overflow-y: auto;
+}
+/* RC actual question */
+.q-rc-question {
+  font-weight: 600;
+  color: var(--text);
+  font-size: 1em;
+  margin: 0;
+}
+/* Cloze test target sentence */
+.q-cloze-target {
+  font-weight: 600;
+  color: var(--text);
+  font-size: 1em;
+  margin: 0;
+  background: var(--accent-bg);
+  border-radius: 8px;
+  padding: 10px 14px;
 }
 .qimg {
   max-width: 100%;

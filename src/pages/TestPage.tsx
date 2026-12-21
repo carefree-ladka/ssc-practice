@@ -12,6 +12,209 @@ import type { Attempt, InProgress, Question, Response } from '../types'
 
 const blank = (): Response => ({ sel: null, mark: false, visited: false, time: 0 })
 
+// Split text into instruction + key content by finding the last ". " that ends the boilerplate
+function splitInstruction(text: string): [string, string] {
+  const lastDot = text.lastIndexOf('. ')
+  if (lastDot < 0) return ['', text]
+  return [text.slice(0, lastDot + 1).trim(), text.slice(lastDot + 2).trim()]
+}
+
+// Render text with _____ blanks highlighted
+function BlankText({ text }: { text: string }) {
+  const parts = text.split(/(_{3,})/)
+  return (
+    <>
+      {parts.map((p, i) =>
+        /_{3,}/.test(p)
+          ? <span key={i} className="q-blank">{p}</span>
+          : <span key={i}>{p}</span>
+      )}
+    </>
+  )
+}
+
+function EnglishQuestion({ q }: { q: Question }) {
+  if (q.sub !== 'english') return <p className="qtext">{q.q}</p>
+
+  const text = q.q.trim()
+
+  // tp 1: Sentence Improvement — highlight (bracketed part)
+  if (q.tp === 1) {
+    const parts = text.split(/(\([^)]+\))/)
+    if (parts.length > 1) {
+      const bracketIdx = parts.findIndex(p => /^\([^)]+\)$/.test(p))
+      // Everything before the bracket is instruction+sentence intro
+      return (
+        <p className="qtext">
+          {parts.map((p, i) =>
+            /^\([^)]+\)$/.test(p)
+              ? <span key={i} className="q-keyword">{p}</span>
+              : <span key={i}>{p}</span>
+          )}
+        </p>
+      )
+    }
+  }
+
+  // tp 2: Fill in the Blanks — highlight _____
+  if (q.tp === 2) {
+    const [instr, sentence] = splitInstruction(text)
+    if (sentence && /_{3,}/.test(sentence)) {
+      return (
+        <p className="qtext">
+          {instr && <span className="q-instr">{instr} </span>}
+          <BlankText text={sentence} />
+        </p>
+      )
+    }
+    if (/_{3,}/.test(text)) {
+      return <p className="qtext"><BlankText text={text} /></p>
+    }
+  }
+
+  // tp 0: Error Spotting — highlight the actual sentence (after instruction)
+  // sentence has (1)/ (2)/ (3)/ structure
+  if (q.tp === 0) {
+    const [instr, sentence] = splitInstruction(text)
+    if (sentence && /\(\d\)\//.test(sentence)) {
+      // Split into clauses on "/ "
+      const clauses = sentence.split(/\s*\/\s*/).filter(Boolean)
+      return (
+        <p className="qtext">
+          {instr && <><span className="q-instr">{instr}</span><br /></>}
+          <span className="q-error-sentence">
+            {clauses.map((c, i) => (
+              <span key={i} className="q-clause">
+                {c}{i < clauses.length - 1 ? ' / ' : ''}
+              </span>
+            ))}
+          </span>
+        </p>
+      )
+    }
+  }
+
+  // tp 3: Active/Passive Voice — dim the instruction, highlight the sentence
+  if (q.tp === 3) {
+    const [instr, sentence] = splitInstruction(text)
+    if (sentence) {
+      return (
+        <p className="qtext">
+          <span className="q-instr">{instr} </span>
+          <span className="q-sentence">{sentence}</span>
+        </p>
+      )
+    }
+  }
+
+  // tp 7: Para Jumbles — format A. B. C. D. on separate lines
+  if (q.tp === 7) {
+    const sentenceMatch = text.match(/^(.*?)\s+(A\..+)$/s)
+    const intro = sentenceMatch ? sentenceMatch[1].trim() : ''
+    const jumbled = sentenceMatch ? sentenceMatch[2] : text
+    // Split on " A." " B." " C." " D." etc but keep the label
+    const items = jumbled.split(/(?=\b[B-D]\.\s)/).map(s => s.trim()).filter(Boolean)
+    return (
+      <div className="qtext">
+        {intro && <p className="q-instr" style={{ marginBottom: 10 }}>{intro}</p>}
+        <div className="q-jumble">
+          {items.map((item, i) => (
+            <div key={i} className="q-jumble-item">
+              <span className="q-jumble-label">{item.slice(0, 2)}</span>
+              <span>{item.slice(2).trim()}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  // tp 10: Direct/Indirect Speech — highlight the quoted speech
+  if (q.tp === 10) {
+    const [instr, sentence] = splitInstruction(text)
+    if (sentence) {
+      // Find quoted portion (double quotes or curly quotes)
+      const quoteMatch = sentence.match(/(["""])([^"""]+)(["""])/)
+      if (quoteMatch) {
+        const qIdx = sentence.indexOf(quoteMatch[0])
+        return (
+          <p className="qtext">
+            {instr && <><span className="q-instr">{instr}</span> </>}
+            {sentence.slice(0, qIdx)}
+            <span className="q-quote">{quoteMatch[0]}</span>
+            {sentence.slice(qIdx + quoteMatch[0].length)}
+          </p>
+        )
+      }
+      return (
+        <p className="qtext">
+          <span className="q-instr">{instr} </span>
+          <span className="q-sentence">{sentence}</span>
+        </p>
+      )
+    }
+  }
+
+  // tp 11: Reading Comprehension — separate passage from question at end
+  if (q.tp === 11) {
+    const lastDot = text.lastIndexOf('. ')
+    if (lastDot >= 0) {
+      const passage = text.slice(0, lastDot + 1).trim()
+      const question = text.slice(lastDot + 2).trim()
+      return (
+        <div className="qtext">
+          <div className="q-passage">{passage}</div>
+          <p className="q-rc-question">{question}</p>
+        </div>
+      )
+    }
+  }
+
+  // tp 12: Cloze Test — highlight the target sentence with blank at end
+  if (q.tp === 12) {
+    const lastDot = text.lastIndexOf('. ')
+    if (lastDot >= 0) {
+      const passage = text.slice(0, lastDot + 1).trim()
+      const target = text.slice(lastDot + 2).trim()
+      return (
+        <div className="qtext">
+          <div className="q-passage">{passage}</div>
+          <p className="q-cloze-target"><BlankText text={target} /></p>
+        </div>
+      )
+    }
+  }
+
+  // tp 4 (One Word Sub), 5 (Antonyms), 6 (Idioms), 8 (Synonyms), 9 (Spelling)
+  if ([4, 5, 6, 8, 9].includes(q.tp)) {
+    // Pattern: word/phrase inside single quotes → highlight just that
+    const quotedMatch = text.match(/'([^']+)'/)
+    if (quotedMatch) {
+      const keyword = quotedMatch[1]
+      const idx = text.indexOf(`'${keyword}'`)
+      return (
+        <p className="qtext">
+          {text.slice(0, idx)}
+          <span className="q-keyword">'{keyword}'</span>
+          {text.slice(idx + keyword.length + 2)}
+        </p>
+      )
+    }
+    // Pattern: keyword is last sentence after final ". "
+    const [instr, keyword] = splitInstruction(text)
+    if (keyword && keyword.length < 100) {
+      return (
+        <p className="qtext">
+          <span className="q-instr">{instr} </span>
+          <span className="q-keyword">{keyword}</span>
+        </p>
+      )
+    }
+  }
+
+  return <p className="qtext">{text}</p>
+}
+
 export default function TestPage() {
   const nav = useNavigate()
   const [qs, setQs] = useState<Record<string, Question> | null>(null)
@@ -199,7 +402,7 @@ export default function TestPage() {
             <span className="muted qtime">{fmtTime(r.time)}</span>
           </div>
           <div className="qbody" key={q.id}>
-            {q.img ? <QImage q={q} /> : <p className="qtext">{q.q}</p>}
+            {q.img ? <QImage q={q} /> : <EnglishQuestion q={q} />}
             <div className="opts">
               {q.o.map((o, i) => (
                 <label key={i} className={`opt ${r.sel === i ? 'sel' : ''}`}>
