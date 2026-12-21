@@ -10,7 +10,7 @@ import { getAttempt } from '../storage'
 import { getSettings, saveSettings } from '../store'
 import QuestionTools from '../components/QuestionTools'
 import QImage from '../components/QImage'
-import { CheckCircle2, Clock, Crosshair, MinusCircle, RotateCcw, Target, XCircle, History as HistoryIcon, ShieldCheck } from 'lucide-react'
+import { CheckCircle2, Clock, Crosshair, Download, MinusCircle, RotateCcw, Target, XCircle, History as HistoryIcon, ShieldCheck } from 'lucide-react'
 import type { Meta, Question, SubjectKey } from '../types'
 
 export default function Result() {
@@ -73,6 +73,7 @@ export default function Result() {
           <div className="row">
             <Link className="btn" to="/practice"><RotateCcw size={16} />Practice again</Link>
             <Link className="btn ghost" to="/history"><HistoryIcon size={16} />All attempts</Link>
+            <button className="btn ghost" onClick={() => import('../reportExcel').then(m => m.downloadReport(att, qs!, meta!))}><Download size={16} />Download report</button>
           </div>
         </div>
         <div className="scorebox">
